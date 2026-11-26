@@ -82,6 +82,10 @@ def test_campfire_outcomes_and_absolute_seven_percent(state, rules, catalog, rol
     assert result["probability"] == pytest.approx(2/3)
     assert result["critical_probability"] == .07
     assert result["outcome"] == outcome
+    from bot.presentation import n
+    for text in (result["text"], result["public_text"], state["outbox"][-1]["text"]):
+        assert f"выпало {n(roll*100)} из 100" in text
+        assert "шанс успеха 66.67%" in text
     assert state["camp"]["morale"] == 55+delta
     assert len(state["events"]) == 1
 

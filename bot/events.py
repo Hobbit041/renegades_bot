@@ -165,8 +165,9 @@ def resolve_event(state, uid, instance_id, choice_id, rules, now=None, rng=None)
         camp[resource] = max(minimum, min(maximum, previous + delta))
         changes[resource] = camp[resource] - previous
     args = (entry['definition']['title'], entry['character_name'], choice['label'], outcome, selected.get('text', ''), changes)
-    public_text = event_result_text(*args, camp=camp)
-    text = event_result_text(*args, check=f"{SKILLS.get(skill, skill)} ({modifier:+g}) · успех {n(chance*100)}%", camp=camp)
+    check = f"выпало {n(roll*100)} из 100 · шанс успеха {n(chance*100)}%"
+    public_text = event_result_text(*args, check=check, camp=camp)
+    text = event_result_text(*args, check=f"{SKILLS.get(skill, skill)} ({modifier:+g}) · {check}", camp=camp)
     result = {"status": "resolved", "outcome": outcome, "text": text, "probability": chance,
               "critical_probability": critical, "skill": skill, "modifier": modifier, "roll": roll,
               "effects": changes, "selected_choice": index, "public_text": public_text,
