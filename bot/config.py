@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,6 +26,8 @@ class Config:
     event_hour: int = 19
     event_minute: int = 0
     debounce: int = 300
+    foundry_url: str = ""
+    foundry_secret: str = ""
 
     @classmethod
     def from_env(cls):
@@ -46,5 +49,16 @@ class Config:
             raise ValueError("Проверьте MASTER_IDS, ID группы (отрицательный) и ID темы")
         if not 0 <= hour < 24 or not 0 <= minute < 60 or delay < 1:
             raise ValueError("Некорректное время событий или задержка публикации")
+        foundry_url = os.environ.get("FOUNDRY_SITE_URL", "").strip().rstrip("/")
+        foundry_secret = os.environ.get("FOUNDRY_SYNC_SECRET", "").strip()
+        if bool(foundry_url) != bool(foundry_secret):
+            raise ValueError("Заполните вместе FOUNDRY_SITE_URL и FOUNDRY_SYNC_SECRET")
+        if foundry_url:
+            parsed = urlparse(foundry_url)
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username
+                    or parsed.password or parsed.query or parsed.fragment
+                    or parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1")):
+                raise ValueError("FOUNDRY_SITE_URL: нужен HTTPS-адрес сайта без ключа в адресе")
         return cls(token, masters, chat, thread, str(path),
-                   ZoneInfo(os.environ.get("BOT_TIMEZONE", "Europe/Moscow")), hour, minute, delay)
+                   ZoneInfo(os.environ.get("BOT_TIMEZONE", "Europe/Moscow")), hour, minute, delay,
+                   foundry_url, foundry_secret)

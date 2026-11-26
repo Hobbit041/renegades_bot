@@ -29,14 +29,18 @@ class Store:
             pass
 
     @asynccontextmanager
-    async def transaction(self):
+    async def transaction(self, *, gold_source="bot"):
         async with self.lock, self.engine.connect() as conn:
             await conn.execute(text("BEGIN IMMEDIATE"))
             try:
                 state = json.loads((await conn.execute(text("SELECT value FROM campaign WHERE id=1"))).scalar_one())
                 sync_population(state)
+                gold_before = state["camp"]["gold"]
                 yield state
                 sync_population(state)
+                if gold_source != "foundry":
+                    from bot.foundry_sync import stage_gold_change
+                    stage_gold_change(state, gold_before)
                 await conn.execute(text("UPDATE campaign SET value=:v WHERE id=1"), {"v": json.dumps(state, ensure_ascii=False, allow_nan=False)})
                 await conn.commit()
             except BaseException:

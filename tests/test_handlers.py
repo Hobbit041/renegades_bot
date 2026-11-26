@@ -302,3 +302,24 @@ async def test_expired_event_callback_and_unsent_event_queue(app):
     assert app.bot.session.calls[-1].text == "Событие уже устарело"
     state = await app.store.snapshot()
     assert not state["events"]
+
+async def test_master_binds_foundry_by_name_player_cannot_rebind(app):
+    from bot.foundry_sync import apply_snapshot
+    from test_foundry_sync import snapshot
+    async with app.store.transaction(gold_source="foundry") as state:
+        state["foundry_sync"] = {"enabled": True}
+        apply_snapshot(state, snapshot())
+        cid = add_worker(state, "components", 5, owner=2)
+    await callback(app, 2, "foundry_bind:" + cid)
+    state = await app.store.snapshot()
+    assert "foundry" not in state["characters"][cid]
+    await callback(app, 1, "foundry_bind:" + cid)
+    await message(app, 1, "Тельга")
+    state = await app.store.snapshot()
+    assert state["characters"][cid]["foundry"]["actor_id"] == "actor"
+    await callback(app, 1, "grant:" + cid + ":components")
+    await callback(app, 1, "skill:" + cid + ":components:crafting")
+    state = await app.store.snapshot()
+    assert state["characters"][cid]["skills"]["components"]["modifier"] == 10
+    await callback(app, 1, "foundry_unbind:" + cid)
+    assert "foundry" not in (await app.store.snapshot())["characters"][cid]

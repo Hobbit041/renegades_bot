@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from bot.config import load_json
 from bot.domain import ACTIONS, POLICIES, RANKS, RESOURCES, active_characters, allocations, finite, ident, validate_rules
 from bot.foundry import parse_actor
+from bot.foundry_sync import bind_actor
 from bot.events import SKILLS, resolve_event
 from bot.presentation import RichText, action_text, balances, camp_change_text, camp_text, character_text, import_feedback, jobs_text, n, rich_chunks, session_text, split_text, stats_text, styled, who_text
 from bot.service import active_check, create_character, enqueue, owned, publish_active_check, set_action, start_session, undo_active_check, user
@@ -39,9 +40,24 @@ def make_router(app):
     router.message.filter(F.chat.type == "private")
     router.callback_query.filter(F.message.chat.type == "private")
 
+    async def live_data(handler, event, data):
+        if getattr(app, "foundry", None):
+            await app.foundry.sync()
+        try:
+            return await handler(event, data)
+        finally:
+            if getattr(app, "foundry", None):
+                await app.foundry.sync()
+                await app.deliver()
+
+    router.message.middleware(live_data)
+    router.callback_query.middleware(live_data)
+
     @root.message(Command("camp"), F.chat.type.in_({"group", "supergroup"}),
                   F.chat.id == app.config.chat_id, F.message_thread_id == app.config.thread_id)
     async def topic_camp(message: Message):
+        if getattr(app, "foundry", None):
+            await app.foundry.sync()
         state = await app.store.snapshot()
         for part in rich_chunks(camp_text(state, app.rules)):
             await app.bot.send_message(app.config.chat_id, **part, message_thread_id=app.config.thread_id)
@@ -116,10 +132,16 @@ def make_router(app):
         c = owned(state, message.chat.id, cid, master=True)
         skills = "\n".join(f"• {k}: {RANKS[v['rank']]} / {v.get('modifier', 'не указан')}"
                             for k, v in c["imported_skills"].items())
+        link = c.get("foundry")
+        source = (f"\n🔗 Foundry: {link.get('actor_name', c['name'])}"
+                  + (" (актёр не найден; сохранены последние навыки)" if link.get("status") == "missing" else "")) if link else "\n📄 Навыки: ручные / JSON"
         await show(message, character_text(c, show_modifiers=True) + f"\n\nДоля рабочего времени: {n(c['time_budget']*100)}%"
+                   + source
                    + ("\n\nИмпортированные навыки:\n" + skills if skills else ""),
                    inline([("Назначить занятия / навыки", "grants:" + cid)],
-                          [("Импорт из Foundry", "import:" + cid), ("Работа и доли", "npcwork:" + cid)],
+                          [("Связать с Foundry", "foundry_bind:" + cid), ("Загрузить JSON", "import:" + cid)],
+                          [("Работа и доли", "npcwork:" + cid)],
+                          ([("Отключить живые навыки", "foundry_unbind:" + cid)] if link else []),
                           [("Навыки событий", "eventskills:" + cid)],
                           [("Имя / доля времени", "char_edit:" + cid)],
                           [("Одобрить" if not c["approved"] else "Одобрен", "approve:" + cid)],
@@ -132,6 +154,7 @@ def make_router(app):
             [("Расположение / переезд", "move")], [("Постройки", "buildings")],
             [("Активная проверка", "check")], [("Отменить последнюю активную проверку", "undo_check")],
             [("Перечитать баланс JSON", "reload")],
+            [("Связь с Foundry", "foundry_status")],
             [("Выгрузить состояние и журнал", "export")], [("Назад", "home")]), edit)
 
     @router.message(Command("start", "menu", "cancel"))
@@ -307,7 +330,35 @@ def make_router(app):
                        "Для удаления ручной поправки: «удалить ключ».", inline([("Назад", "resident:" + cid)]), True)
         elif data.startswith("import:"):
             await dialog(uid, {"kind": "import", "cid": data.split(":")[1]})
-            await message.answer("Отправьте JSON персонажа Foundry или camp-skills.json из макроса.")
+            await message.answer("Отправьте JSON персонажа Foundry или camp-skills.json из макроса. Загрузка отключит живую привязку этого жителя и сохранит навыки из файла.")
+        elif data == "foundry_status":
+            state = await app.store.snapshot()
+            sync = state.get("foundry_sync", {})
+            text = "🔗 Связь с Foundry\n━━━━━━━━━━━━━━━\n"
+            if not getattr(app, "foundry", None):
+                text += "В настройках запуска нужны FOUNDRY_SITE_URL и FOUNDRY_SYNC_SECRET."
+            else:
+                text += (f"Мир: {sync.get('world', 'ожидание')}\nТайник: {sync.get('party_name', 'ожидание')}\n"
+                         f"Последний снимок: {sync.get('synced_at', 'ещё не получен')}\n"
+                         f"Актёров: {len(sync.get('actors', []))}\n"
+                         f"Изменений золота в очереди: {len(sync.get('pending', []))}")
+                if sync.get("error"):
+                    text += "\n⚠️ " + sync["error"]
+                if sync.get("conflict"):
+                    text += "\n⚠️ " + sync["conflict"] + "\nПроверьте тайник и журнал модуля Foundry. Очередь сохранена."
+                text += "\n\nДля обновления нужен открытый мир у активного ГМа."
+            await show(message, text, inline([("Обновить", "foundry_status")], [("Назад", "management")]), True)
+        elif data.startswith("foundry_bind:"):
+            cid = data.split(":")[1]
+            owned(await app.store.snapshot(), uid, cid, True)
+            await dialog(uid, {"kind": "foundry_bind", "cid": cid})
+            await message.answer("Введите точное имя актёра Foundry (или Actor.ID). Навыки обновятся автоматически; для каждого занятия один раз выберите исходный навык в «Назначить занятия / навыки».")
+        elif data.startswith("foundry_unbind:"):
+            cid = data.split(":")[1]
+            async with app.store.transaction() as state:
+                owned(state, uid, cid, True).pop("foundry", None)
+                state["revision"] += 1
+            await resident(message, cid, True)
         elif data.startswith("char_edit:"):
             await dialog(uid, {"kind": "char_edit", "cid": data.split(":")[1]})
             await message.answer("Введите «Имя | доля времени в %», например «Тельга | 100».")
@@ -478,6 +529,11 @@ def make_router(app):
                         raise ValueError("Импорт в существующего жителя доступен мастеру")
                     c = owned(state, uid, d["cid"], True)
                     c["imported_skills"] = skills
+                    c.pop("foundry", None)
+                    for grant in c["skills"].values():
+                        source = grant.get("source_skill")
+                        if source:
+                            grant.update(skills.get(source, {"rank": grant["rank"], "modifier": None}))
                     state["revision"] += 1
                 else:
                     create_character(state, uid, name, app.config.masters, skills)
@@ -504,7 +560,10 @@ def make_router(app):
                     if not is_master(uid):
                         raise ValueError("Действие доступно только мастеру")
                     kind = d["kind"]
-                    if kind == "new_npc":
+                    if kind == "foundry_bind":
+                        c = bind_actor(state, d["cid"], text)
+                        reply = f"🔗 {c['name']} связан с Foundry. Навыки будут обновляться из мира."
+                    elif kind == "new_npc":
                         c = create_character(state, uid, text, ())
                         c.update(owner=None, npc=True)
                         reply = f"НПС {c['name']} создан. Назначьте занятия в «Жители» и одобрите."

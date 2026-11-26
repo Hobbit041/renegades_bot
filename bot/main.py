@@ -28,6 +28,7 @@ from bot.db import Store
 from bot.domain import validate_rules
 from bot.events import validate_catalog
 from bot.handlers import make_router
+from bot.foundry_sync import FoundrySync
 from bot.logging_setup import configure_logging
 from bot.presentation import rich_chunks
 from bot.service import draw_events, due_announcements, enqueue
@@ -43,6 +44,7 @@ class Application:
         self.rng = random.Random()
         self.in_flight = set()
         self.delivery_lock = asyncio.Lock()
+        self.foundry = FoundrySync(store, config) if config.foundry_url else None
 
     async def tick(self):
         task = asyncio.current_task()
@@ -53,6 +55,8 @@ class Application:
             self.in_flight.discard(task)
 
     async def _tick(self):
+        if self.foundry:
+            await self.foundry.sync()
         try:
             now = datetime.now(self.config.timezone)
             try:
@@ -125,7 +129,7 @@ async def main():
     load_dotenv(ROOT / ".env")
     log_dir = os.environ.get("LOG_DIR") or str(Path(os.environ.get("DATA_DIR") or ROOT) / "logs")
     configure_logging(log_dir)
-    log.info("Версия бота: 2026.11.20.3; /who сгруппирован по занятиям; исходники: %s", ROOT)
+    log.info("Версия бота: 2026.11.26.1; синхронизация Foundry; исходники: %s", ROOT)
     config = Config.from_env()
     rules = load_json(os.environ.get("RULES_PATH", "config/rules.json"))
     validate_rules(rules)
@@ -139,6 +143,8 @@ async def main():
         log.info("База лагеря открыта: игровой день %s, ревизия %s, персонажей %s",
                  state["camp"]["day"], state["revision"], len(state["characters"]))
         app = Application(config, rules, store, bot)
+        if app.foundry:
+            await app.foundry.initialize()
         dp = Dispatcher()
         dp.include_router(make_router(app))
         # All deadlines and daily draw markers are in the campaign DB; jobs need no job DB.
@@ -155,6 +161,8 @@ async def main():
             await asyncio.sleep(0)
             if 'app' in locals() and app.in_flight:
                 await asyncio.gather(*app.in_flight, return_exceptions=True)
+        if 'app' in locals() and app.foundry:
+            await app.foundry.close()
         await bot.session.close()
         await store.close()
 
