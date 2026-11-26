@@ -122,8 +122,9 @@ def make_router(app):
 
     async def residents(message, edit=False):
         state = await app.store.snapshot()
-        rows = [[(("⏳ " if not c["approved"] else "") + c["name"], "resident:" + c["id"])]
-                for c in state["characters"].values()]
+        buttons = [(("⏳ " if not c["approved"] else "") + c["name"], "resident:" + c["id"])
+                   for c in state["characters"].values()]
+        rows = [buttons[index:index + 2] for index in range(0, len(buttons), 2)]
         await show(message, "Жители: выберите персонажа для изменения навыков, занятий и долей.",
                    inline(*rows, [("Добавить НПС", "npc_new")], [("Назад", "home")]), edit)
 
