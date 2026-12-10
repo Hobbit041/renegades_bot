@@ -208,7 +208,11 @@ def character_text(c, show_modifiers=False):
 def action_text(c):
     lines = [f"{ACTION_ICONS[k]} {ACTIONS[k]} — {n(share*100)}% времени · {RANKS[c['skills'][k]['rank']]}"
              for k, share in allocations(c).items()]
-    return styled("⚒️ Текущие выполняемые действия\n" + ("\n".join(lines) or "💤 Отдых")
+    camp_share = c.get("time_budget", 1)
+    if not lines:
+        lines.append(f"💤 Отдых в лагере — {n(camp_share*100)}% времени")
+    lines.append(f"🧭 Приключения — {n((1-camp_share)*100)}% времени (задаёт мастер)")
+    return styled("⚒️ Текущие выполняемые действия\n" + "\n".join(lines)
             + "\n\n📅 Когда мастер начнёт новый игровой день, вы узнаете результаты своего вклада в лагерь. "
               "Вы будете выполнять выбранные действия указанное в процентах количество времени до следующей игры."
               "\n\n💡 Повторное нажатие увеличивает долю выбранного занятия. Сброс очищает весь выбор.")
