@@ -67,6 +67,30 @@ def create_character(state, uid, name, masters, imported=None):
     return c
 
 
+def delete_character(state, cid):
+    character = state["characters"].pop(cid, None)
+    if character is None:
+        raise ValueError("Персонаж уже удалён или недоступен")
+    # Keep past contributions readable without keeping the resident in the workforce.
+    state.setdefault("deleted_characters", {})[cid] = {"name": character["name"]}
+    for uid, u in state["users"].items():
+        if u.get("character") == cid:
+            others = [c for c in state["characters"].values() if c["owner"] == int(uid)]
+            others.sort(key=lambda c: not c["approved"])
+            u["character"] = others[0]["id"] if others else None
+            u["announce_due"] = None
+        if (u.get("dialog") or {}).get("cid") == cid:
+            u["dialog"] = None
+    now = time.time()
+    for event in state.get("event_instances", {}).values():
+        if event["character"] == cid and event["status"] == "active":
+            event.update(status="expired", expires_at=min(event["expires_at"], now))
+    from bot.domain import sync_population
+    sync_population(state)
+    state["revision"] += 1
+    return character
+
+
 def due_announcements(state, now):
     # Preserve pending announcements saved by versions with one timer per user.
     for u in state["users"].values():

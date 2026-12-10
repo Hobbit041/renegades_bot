@@ -280,7 +280,7 @@ async def test_personal_event_delivered_with_buttons_and_resolved_once(app):
     assert reports[0].reply_markup is None
     assert "Событие лагеря: Песня у костра" in reports[0].text
     assert "Персонаж:" in reports[0].text and "Результат:" in reports[0].text
-    assert "Проверка:" not in reports[0].text
+    assert "Проверка: выпало " in reports[0].text
     assert "📦 Изменения в лагере" in reports[0].text
     assert "🪙 Золото:" not in reports[0].text
 
@@ -323,3 +323,55 @@ async def test_master_binds_foundry_by_name_player_cannot_rebind(app):
     assert state["characters"][cid]["skills"]["components"]["modifier"] == 10
     await callback(app, 1, "foundry_unbind:" + cid)
     assert "foundry" not in (await app.store.snapshot())["characters"][cid]
+
+async def test_delete_resident_requires_master_and_confirmation(app):
+    async with app.store.transaction() as state:
+        cid = add_worker(state, "components", owner=10)
+    await callback(app, 10, "delete:" + cid)
+    await callback(app, 10, "delete_confirm:" + cid)
+    assert cid in (await app.store.snapshot())["characters"]
+    await callback(app, 1, "delete_confirm:" + cid)
+    assert cid in (await app.store.snapshot())["characters"]
+    await callback(app, 1, "delete:" + cid)
+    assert cid in (await app.store.snapshot())["characters"]
+    await callback(app, 1, "resident:" + cid)  # cancellation
+    await callback(app, 1, "delete_confirm:" + cid)
+    assert cid in (await app.store.snapshot())["characters"]
+    await callback(app, 1, "delete:" + cid)
+    await callback(app, 1, "delete_confirm:" + cid)
+    state = await app.store.snapshot()
+    assert cid not in state["characters"]
+    assert state["users"]["10"]["character"] is None
+    revision = state["revision"]
+    await callback(app, 1, "delete_confirm:" + cid)
+    assert (await app.store.snapshot())["revision"] == revision
+
+
+async def test_delete_preserves_history_expires_events_and_recalculates_population(app):
+    import time
+    from bot.events import resolve_event
+    from bot.presentation import stats_text, who_text
+    from bot.service import delete_character, enqueue
+    async with app.store.transaction() as state:
+        second = add_worker(state, "gold", owner=10)
+        cid = add_worker(state, "components", owner=10)
+        state["characters"][cid]["name"] = "Удалённый житель"
+        state["characters"][cid]["foundry"] = {"actor_id": "foundryActor"}
+        state["characters"][cid]["announce_due"] = 0
+        state["contributions"].append({"day": state["camp"]["day"], "character": cid, "values": {"gold": 5}})
+        state["event_instances"] = {"personal": {"character": cid, "owner": 10, "status": "active", "expires_at": time.time() + 86400}}
+        enqueue(state, 10, "Событие", event_id="personal")
+    before = await app.store.snapshot()
+    async with app.store.transaction() as state:
+        delete_character(state, cid)
+        assert resolve_event(state, 10, "personal", "0", app.rules)["status"] == "expired"
+    state = await app.store.snapshot()
+    assert state["camp"]["residents"] == before["camp"]["residents"] - 1
+    assert state["camp"]["extra_residents"] == before["camp"]["extra_residents"]
+    assert state["users"]["10"]["character"] == second
+    assert "Удалённый житель" in stats_text(state, resource="gold")
+    assert "Удалённый житель" not in who_text(state)
+    await app.deliver()
+    state = await app.store.snapshot()
+    row = next(row for row in state["outbox"] if row.get("event_id") == "personal")
+    assert row["sent"] and row["error"] == "event_inactive"

@@ -12,6 +12,7 @@ from bot.config import load_json
 from bot.domain import ACTIONS, POLICIES, RANKS, RESOURCES, active_characters, allocations, finite, ident, validate_rules
 from bot.foundry import parse_actor
 from bot.foundry_sync import bind_actor
+from bot.service import delete_character
 from bot.events import SKILLS, resolve_event
 from bot.presentation import RichText, action_text, balances, camp_change_text, camp_text, character_text, import_feedback, jobs_text, n, rich_chunks, session_text, split_text, stats_text, styled, who_text
 from bot.service import active_check, create_character, enqueue, owned, publish_active_check, set_action, start_session, undo_active_check, user
@@ -146,6 +147,7 @@ def make_router(app):
                           [("Навыки событий", "eventskills:" + cid)],
                           [("Имя / доля времени", "char_edit:" + cid)],
                           [("Одобрить" if not c["approved"] else "Одобрен", "approve:" + cid)],
+                          [("🗑 Удалить", "delete:" + cid)],
                           [("Назад", "residents")]), edit)
 
     async def management(message, edit=False):
@@ -266,7 +268,25 @@ def make_router(app):
                    [("Сброс", f"act:{cid}:reset")], [("Назад", "resident:" + cid)]), edit)
 
     async def master_callback(message, uid, data):
-        if data == "residents":
+        if data.startswith("delete:"):
+            cid = data.split(":")[1]
+            c = owned(await app.store.snapshot(), uid, cid, True)
+            await dialog(uid, {"kind": "delete_character", "cid": cid})
+            await show(message, f"🗑 Удалить жителя «{c['name']}»?\n"
+                       "Он перестанет участвовать в жизни лагеря. История вкладов сохранится. "
+                       "Актёр в Foundry останется. Отменить удаление в боте нельзя.",
+                       inline([("Да, удалить", "delete_confirm:" + cid)],
+                              [("Отмена", "resident:" + cid)]), True)
+        elif data.startswith("delete_confirm:"):
+            cid = data.split(":")[1]
+            async with app.store.transaction() as state:
+                d = user(state, uid).get("dialog") or {}
+                if d.get("kind") != "delete_character" or d.get("cid") != cid:
+                    raise ValueError("Подтверждение устарело. Откройте карточку жителя заново.")
+                c = delete_character(state, cid)
+            await message.answer(f"🗑 Житель «{c['name']}» удалён.")
+            await residents(message, True)
+        elif data == "residents":
             await dialog(uid, None)
             await residents(message, True)
         elif data.startswith("resident:"):

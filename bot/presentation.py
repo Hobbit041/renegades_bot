@@ -251,6 +251,7 @@ def stats_text(state, character_id=None, resource=None):
         total = totals.get(character_id, dict.fromkeys(RESOURCES, 0))
         return styled("📊 Вклад за последние 28 игровых дней\n" + "\n".join(f"{RESOURCE_ICONS[k]} {RESOURCES[k]}: {n(v)}" for k, v in total.items()))
     ranked = sorted(totals.items(), key=lambda pair: pair[1].get(resource, 0), reverse=True)
-    lines = [f"{i}. {state['characters'].get(cid, {}).get('name', 'Житель')}: {n(v[resource])}"
+    names = {**state.get("deleted_characters", {}), **state["characters"]}
+    lines = [f"{i}. {names.get(cid, {}).get('name', 'Житель')}: {n(v[resource])}"
              for i, (cid, v) in enumerate((x for x in ranked if x[1].get(resource, 0) > 0), 1) if i <= 10]
     return styled(f"🏆 {RESOURCE_ICONS[resource]} {RESOURCES[resource]}\n📅 Последние 28 игровых дней\n{DIVIDER}\n" + ("\n".join(lines) or "Пока нет вкладов"))
