@@ -145,7 +145,7 @@ def make_router(app):
                           [("Работа и доли", "npcwork:" + cid)],
                           ([("Отключить живые навыки", "foundry_unbind:" + cid)] if link else []),
                           [("Навыки событий", "eventskills:" + cid)],
-                          [("Имя / доля времени", "char_edit:" + cid)],
+                          [("Доля времени", "char_edit:" + cid)],
                           [("Одобрить" if not c["approved"] else "Одобрен", "approve:" + cid)],
                           [("🗑 Удалить", "delete:" + cid)],
                           [("Назад", "residents")]), edit)
@@ -381,8 +381,10 @@ def make_router(app):
                 state["revision"] += 1
             await resident(message, cid, True)
         elif data.startswith("char_edit:"):
+            c = owned(await app.store.snapshot(), uid, data.split(":")[1], True)
             await dialog(uid, {"kind": "char_edit", "cid": data.split(":")[1]})
-            await message.answer("Введите «Имя | доля времени в %», например «Тельга | 100».")
+            await message.answer(f"Доля времени для «{c['name']}»: сейчас {n(c['time_budget']*100)}%.\n"
+                                 "Введите процент от 0 до 100, например 50. По умолчанию — 100%.")
         elif data == "planning":
             await message.answer("Выбор занятий доступен сразу после расчёта сессии.")
         elif data.startswith("run:"):
@@ -599,13 +601,10 @@ def make_router(app):
                         state["revision"] += 1
                         reply = "Занятие обновлено."
                     elif kind == "char_edit":
-                        name, percent = text.split("|")
                         c = owned(state, uid, d["cid"], True)
-                        if not name.strip() or len(name.strip()) > 80:
-                            raise ValueError("Имя: 1–80 символов")
-                        c.update(name=name.strip(), time_budget=finite(percent.strip(), 0, 100)/100)
+                        c["time_budget"] = finite(text.removesuffix("%").strip().replace(",", "."), 0, 100)/100
                         state["revision"] += 1
-                        reply = "Житель обновлён."
+                        reply = f"Доля времени для «{c['name']}»: {n(c['time_budget']*100)}%."
                     elif kind == "event_skill":
                         c = owned(state, uid, d["cid"], True)
                         parts = text.split()
